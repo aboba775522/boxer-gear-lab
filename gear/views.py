@@ -3,35 +3,80 @@ from django.shortcuts import render
 from .forms import QuizForm
 from .models import EquipmentItem
 
+
+def get_recommended_oz(weight: int) -> str:
+    if weight < 60:
+        return "8-10"
+    if weight < 75:
+        return "10-12"
+    if weight <= 90:
+        return "12-14"
+    return "14-16"
+
+
 def quiz_view(request):
     recommendations = None
+    recommended_oz = None
+
     if request.method == 'POST':
         form = QuizForm(request.POST)
         if form.is_valid():
             weight = form.cleaned_data['weight']
             budget = form.cleaned_data['budget']
             experience = form.cleaned_data['experience']
+            recommended_oz = get_recommended_oz(weight)
 
-            # Достаем все товары из базы данных в виде списка словарей
             items_qs = EquipmentItem.objects.all().values(
-                'id', 'name', 'brand', 'price', 'category__name', 'affiliate_link', 'image_url', 'description'
+                'id',
+                'name',
+                'brand',
+                'price',
+                'oz_range',
+                'category__name',
+                'affiliate_link',
+                'image_url',
+                'description',
             )
-            
+
             if items_qs.exists():
-                # Превращаем данные в DataFrame для аналитической фильтрации через Pandas
                 df = pd.DataFrame(list(items_qs))
+                df['price_num'] = pd.to_numeric(df['price'], errors='coerce')
+                df_filtered = df[df['price_num'] <= budget].copy()
 
-                df_filtered = df[df['price'] <= budget]
-
-                # Логика ранжирования/подбора в зависимости от веса и опыта (пример аналитики)
                 if not df_filtered.empty:
-                    recommendations = df_filtered.to_dict(orient='records')
-            
-            #сохраняем результаты в сессию
+                    def score_item(row):
+                        score = 0
+                        oz_text = str(row.get('oz_range') or '')
+                        if recommended_oz in oz_text:
+                            score += 10
+
+                        desc_text = f"{row.get('name', '')} {row.get('description', '')}".lower()
+                        if experience == 'beginner' and ('тренировоч' in desc_text or 'защит' in desc_text):
+                            score += 3
+                        elif experience == 'intermediate' and ('тренировоч' in desc_text or 'спарринг' in desc_text):
+                            score += 3
+                        elif experience == 'pro' and ('соревноват' in desc_text or 'проф' in desc_text or 'натуральн' in desc_text):
+                            score += 3
+                        return score
+
+                    df_filtered['match_score'] = df_filtered.apply(score_item, axis=1)
+
+                    if experience == 'beginner':
+                        df_filtered = df_filtered.sort_values(
+                            by=['match_score', 'price_num'], ascending=[False, True]
+                        )
+                    else:
+                        df_filtered = df_filtered.sort_values(
+                            by=['match_score', 'price_num'], ascending=[False, False]
+                        )
+
+                    recommendations = df_filtered.drop(columns=['price_num', 'match_score']).to_dict(orient='records')
+
             request.session['quiz_data'] = {
                 'weight': weight,
                 'budget': budget,
-                'experience': experience
+                'experience': experience,
+                'recommended_oz': recommended_oz,
             }
     else:
         form = QuizForm()
@@ -39,5 +84,6 @@ def quiz_view(request):
     context = {
         'form': form,
         'recommendations': recommendations,
+        'recommended_oz': recommended_oz,
     }
     return render(request, 'gear/quiz.html', context)
