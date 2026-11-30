@@ -1,7 +1,7 @@
 import pandas as pd
 from django.shortcuts import render
 from .forms import QuizForm
-from .models import EquipmentItem
+from .models import EquipmentItem, UserQuizResult
 
 
 def get_recommended_oz(weight: int) -> str:
@@ -70,7 +70,17 @@ def quiz_view(request):
                             by=['match_score', 'price_num'], ascending=[False, False]
                         )
 
+                    def clean_oz(val):
+                        if pd.isna(val) or str(val).strip() == '':
+                            return None
+                        return str(val).strip()
+
+                    df_filtered['oz_range'] = df_filtered['oz_range'].apply(clean_oz)
+
                     recommendations = df_filtered.drop(columns=['price_num', 'match_score']).to_dict(orient='records')
+
+            if not request.session.session_key:
+                request.session.create()
 
             request.session['quiz_data'] = {
                 'weight': weight,
@@ -78,6 +88,14 @@ def quiz_view(request):
                 'experience': experience,
                 'recommended_oz': recommended_oz,
             }
+
+            UserQuizResult.objects.create(
+                session_key=request.session.session_key,
+                weight=weight,
+                experience_level=experience,
+                training_focus='general',
+                budget=budget,
+            )
     else:
         form = QuizForm()
 
